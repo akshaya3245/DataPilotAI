@@ -1,23 +1,48 @@
-from fastapi import APIRouter, UploadFile, File
-import os
-import shutil
+from pathlib import Path
 
-router = APIRouter()
+from fastapi import APIRouter, File, HTTPException, UploadFile
+
+from app.services.data_analyzer import analyze_dataset
+
+
+router = APIRouter(tags=["Upload"])
+
+UPLOAD_DIR = Path("app/uploads")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_EXTENSIONS = {".csv", ".xlsx"}
 
 
 @router.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
-    upload_folder = "app/uploads"
+    extension = Path(file.filename).suffix.lower()
 
-    os.makedirs(upload_folder, exist_ok=True)
+    if extension not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Only CSV and Excel (.xlsx) files are allowed.",
+        )
 
-    file_path = os.path.join(upload_folder, file.filename)
+    file_path = UPLOAD_DIR / file.filename
 
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        while chunk := await file.read(1024 * 1024):
+            buffer.write(chunk)
+
+    await file.close()
+
+    try:
+        analysis = analyze_dataset(file_path, extension)
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not analyze dataset: {error}",
+        )
 
     return {
         "filename": file.filename,
         "content_type": file.content_type,
-        "message": "File uploaded successfully!"
+        "status": "success",
+        "analysis": analysis,
     }
